@@ -192,16 +192,42 @@ final class AppModel: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            let snap = try await Task.detached(priority: .utility) { try CodexAPI.fetch() }.value
+            let snap = try await fetchCodexRetrying()
             snapshot = snap
             error = nil
             store.append(snap)
             Log.write("Codex usage: 5h \(Fmt.percent(snap.fiveHour?.utilization)), week \(Fmt.percent(snap.sevenDay?.utilization))")
         } catch {
-            self.error = error.localizedDescription
-            Log.write("Codex usage request failed")
+            Log.write("Codex usage request failed: \(error)")
+            self.error = Self.codexFailureText(error, last: snapshot)
         }
         now = Date()
+    }
+
+    /// Pause before the single retry of a failed Codex limits request: most failures are one-off.
+    static let codexRetryDelay: Duration = .seconds(5)
+
+    /// One retry before giving up, so a one-off failure doesn't put a warning in the panel.
+    private func fetchCodexRetrying() async throws -> UsageSnapshot {
+        let fetch = { try await Task.detached(priority: .utility) { try CodexAPI.fetch() }.value }
+        do {
+            return try await fetch()
+        } catch CodexUsageError.notInstalled {
+            throw CodexUsageError.notInstalled
+        } catch {
+            Log.write("Codex usage request failed, retrying: \(error)")
+            try? await Task.sleep(for: Self.codexRetryDelay)
+            return try await fetch()
+        }
+    }
+
+    /// Panel warning after a failed Codex poll. With earlier numbers on screen it says how old they are;
+    /// Codex's own reason goes to the log.
+    nonisolated static func codexFailureText(_ error: Error, last: UsageSnapshot?, now: Date = Date()) -> String {
+        let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        if case CodexUsageError.notInstalled = error { return description }
+        guard let last else { return description }
+        return "Не удалось обновить лимиты Codex, показаны данные от \(Fmt.resetClock(last.fetchedAt, now: now))."
     }
 
     func usageText(_ value: Double) -> String {

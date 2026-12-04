@@ -2,12 +2,14 @@ import Foundation
 import Darwin
 
 enum CodexUsageError: LocalizedError {
-    case notInstalled, timeout, unavailable, invalidResponse
+    case notInstalled, timeout, invalidResponse
+    /// Codex answered the request with an error; `reason` is Codex's own message.
+    case rejected(reason: String)
     var errorDescription: String? {
         switch self {
         case .notInstalled: return "Codex не найден. Установите Codex CLI или приложение Codex."
         case .timeout: return "Codex не ответил за 20 секунд. Попробуйте обновить лимиты."
-        case .unavailable: return "Лимиты Codex недоступны. Проверьте вход в аккаунт в Codex."
+        case .rejected(let reason): return "Codex не отдал лимиты: \(reason)"
         case .invalidResponse: return "Codex вернул неизвестный формат лимитов."
         }
     }
@@ -34,6 +36,16 @@ enum CodexAPI {
         guard let executable = executable() else { throw CodexUsageError.notInstalled }
         let rpc = CodexAccountRPC(executable: executable)
         return try parse(rpc.readLimits())
+    }
+
+    /// Codex's reason for a failed request, one line and short enough for the log and the panel.
+    static func failureReason(_ response: [String: Any]) -> String {
+        guard let error = response["error"] else { return "в ответе нет результата" }
+        let fields = error as? [String: Any]
+        var text = (fields?["message"] as? String) ?? String(describing: error)
+        if let code = fields?["code"] as? NSNumber { text += " (код \(code))" }
+        text = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return text.count > 300 ? String(text.prefix(300)) + "…" : text
     }
 
     static func parse(_ result: [String: Any], at now: Date = Date()) throws -> UsageSnapshot {
@@ -108,7 +120,7 @@ private final class CodexAccountRPC {
                 buffer.removeSubrange(...end)
                 guard let object, (object["id"] as? NSNumber)?.intValue == id else { continue }
                 guard object["error"] == nil, let result = object["result"] as? [String: Any] else {
-                    throw CodexUsageError.unavailable
+                    throw CodexUsageError.rejected(reason: CodexAPI.failureReason(object))
                 }
                 return result
             }

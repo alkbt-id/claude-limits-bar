@@ -38,6 +38,25 @@ final class CodexTests: XCTestCase {
         XCTAssertNil(snapshot?.sevenDay)
     }
 
+    func testFailureReasonKeepsCodexMessageOnOneShortLine() {
+        XCTAssertEqual(CodexAPI.failureReason(["id": 2, "error": ["code": -32603, "message": "backend\nunavailable"]]),
+                       "backend unavailable (код -32603)")
+        XCTAssertEqual(CodexAPI.failureReason(["id": 2, "result": NSNull()]), "в ответе нет результата")
+        XCTAssertEqual(CodexAPI.failureReason(["error": ["message": String(repeating: "x", count: 400)]]).count, 301)
+    }
+
+    func testFailureTextNamesAgeOfShownNumbersInsteadOfBlamingLogin() throws {
+        let now = Date()
+        let fetched = now.addingTimeInterval(-240)
+        let last = try CodexAPI.parse(["rateLimits": [:]], at: fetched)
+        let rejected = CodexUsageError.rejected(reason: "boom")
+        XCTAssertEqual(AppModel.codexFailureText(rejected, last: last, now: now),
+                       "Не удалось обновить лимиты Codex, показаны данные от \(Fmt.resetClock(fetched, now: now)).")
+        XCTAssertEqual(AppModel.codexFailureText(rejected, last: nil, now: now), "Codex не отдал лимиты: boom")
+        XCTAssertEqual(AppModel.codexFailureText(CodexUsageError.notInstalled, last: last, now: now),
+                       CodexUsageError.notInstalled.errorDescription)
+    }
+
     func testDesktopDeepLinkOnlyTargetsVerifiedHostAndSessionID() {
         XCTAssertEqual(CodexScanner.openURL(session: id, host: .other(bundleID: "com.openai.codex"))?.absoluteString,
                        "codex://threads/\(id)")
