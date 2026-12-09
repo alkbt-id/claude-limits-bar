@@ -79,6 +79,47 @@ final class ClaudeSessionTests: XCTestCase {
         XCTAssertTrue(tail.hasConversation)
     }
 
+    func testSubagentHandBackAfterFinishedTurnStartsNewTurn() throws {
+        let (dir, url, tail) = try transcript()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try write([
+            ["type": "user", "message": ["content": "Prepare the lesson"]],
+            ["type": "assistant", "message": ["content": [["type": "text", "text": "Waiting for reviewers"]],
+                                              "stop_reason": "end_turn"]],
+            // Recorded only: no turn follows.
+            ["type": "user", "isMeta": true, "queueTranscriptOnly": true, "origin": ["kind": "task-notification"],
+             "message": ["content": "<task-notification>"]],
+            // A meta prompt without origin is setup, not a new turn.
+            ["type": "user", "isMeta": true, "message": ["content": "<local-command-caveat>"]],
+        ], to: url)
+        tail.update()
+        XCTAssertEqual(tail.last, .endTurn)
+
+        let handBackAt = "2026-12-09T06:37:53.464Z"
+        try append([
+            ["type": "user", "isMeta": true, "timestamp": handBackAt,
+             "origin": ["kind": "peer", "from": "a2e281ab0f9fabb90"],
+             "message": ["content": "Another Claude session sent a message: [Subagent hand-back]"]],
+        ], to: url)
+        tail.update()
+        XCTAssertEqual(tail.last, .working)
+        XCTAssertEqual(tail.turnStart, UsageAPI.parseDate(handBackAt))
+    }
+
+    func testHandBackDuringTurnKeepsTurnStart() throws {
+        let (dir, url, tail) = try transcript()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let promptAt = "2026-12-09T06:20:00.000Z"
+        try write([
+            ["type": "user", "timestamp": promptAt, "message": ["content": "Prepare the lesson"]],
+            ["type": "user", "isMeta": true, "timestamp": "2026-12-09T06:25:00.000Z",
+             "origin": ["kind": "peer"], "message": ["content": "[Subagent hand-back]"]],
+        ], to: url)
+        tail.update()
+        XCTAssertEqual(tail.last, .working)
+        XCTAssertEqual(tail.turnStart, UsageAPI.parseDate(promptAt))
+    }
+
     private func transcript() throws -> (URL, URL, TranscriptTail) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -93,5 +134,15 @@ final class ClaudeSessionTests: XCTestCase {
             data.append(0x0A)
         }
         try data.write(to: url)
+    }
+
+    private func append(_ records: [[String: Any]], to url: URL) throws {
+        let h = try FileHandle(forWritingTo: url)
+        defer { try? h.close() }
+        try h.seekToEnd()
+        for record in records {
+            try h.write(contentsOf: try JSONSerialization.data(withJSONObject: record))
+            try h.write(contentsOf: Data([0x0A]))
+        }
     }
 }

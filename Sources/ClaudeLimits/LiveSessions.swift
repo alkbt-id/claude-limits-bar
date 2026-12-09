@@ -387,12 +387,22 @@ final class TranscriptTail {
                 hasConversation = true
             }
         case "assistant", "user":
-            if o["isSidechain"] as? Bool == true || o["isMeta"] as? Bool == true { return }
+            if o["isSidechain"] as? Bool == true { return }
             // A background task notice that came when no turn could take it (after the turn ended, or on resume)
             // is only recorded: no reply follows it.
             if o["queueTranscriptOnly"] as? Bool == true { return }
-            guard let msg = o["message"] as? [String: Any] else { return }
             let ts = (o["timestamp"] as? String).flatMap(UsageAPI.parseDate) ?? Date()
+            if o["isMeta"] as? Bool == true {
+                // A message that came from elsewhere, such as a background subagent's hand-back, is a meta prompt
+                // with an `origin`: after a finished turn it starts a new one. Other meta prompts don't.
+                if type == "user", o["origin"] is [String: Any], last != .working {
+                    last = .working
+                    turnStart = ts
+                    lastAt = ts
+                }
+                return
+            }
+            guard let msg = o["message"] as? [String: Any] else { return }
             let blocks = msg["content"] as? [[String: Any]] ?? []
             let text = (msg["content"] as? String) ?? ""
             let hasContent = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
