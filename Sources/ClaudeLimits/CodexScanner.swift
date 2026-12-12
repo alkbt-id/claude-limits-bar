@@ -23,6 +23,7 @@ final class CodexScanner: @unchecked Sendable {
     private var tails: [String: CodexTranscriptTail] = [:]
     private var paths: [String: URL] = [:]
     private var processOwners: [Int32: (start: Date, thread: String, call: String?)] = [:]
+    private let sessionTitles = CodexSessionTitles()
     private let viewActivity = CodexViewActivity()
     private(set) var isRunning = false
 
@@ -41,12 +42,13 @@ final class CodexScanner: @unchecked Sendable {
         tails = tails.filter { seen.contains($0.key) }
         paths = paths.filter { seen.contains($0.key) }
 
+        let namesByID = sessionTitles.lookup(Set(tails.keys))
         var merged: [String: SessionUsage] = [:]
         for t in tails.values {
             let id = rootSession(of: t)
             let owner = tails[id] ?? t
             var s = merged[id] ?? SessionUsage(
-                id: id, title: owner.title, cwd: owner.cwd,
+                id: id, title: namesByID[id] ?? owner.title, cwd: owner.cwd,
                 lastActive: owner.modified, hourly: [:]
             )
             for (hour, tokens) in t.hourly { s.hourly[hour, default: 0] += tokens }
@@ -84,6 +86,7 @@ final class CodexScanner: @unchecked Sendable {
             commandThreads.insert(t.id)
             commands[rootSession(of: t), default: []].append(process.command)
         }
+        let matches = sessionTitles.resolve(ids)
         return owners.compactMap { id, pid in
             guard let t = tails[id], !t.isSubagent, let proc = Proc.info(pid) else { return nil }
             let children = tails.values.filter {
@@ -95,18 +98,22 @@ final class CodexScanner: @unchecked Sendable {
             let state = Self.liveState(base: t.state, agents: names.count, commands: activeCommands.count)
             let host = Self.host(of: pid)
             let active: Bool?
-            if case .vscode(let bundleID) = host.0 {
+            if !t.isVSCodeAgentHost, case .vscode(let bundleID) = host.0 {
                 active = viewActivity.active(sessionID: id, serverPID: pid,
                                              hostPID: host.1, bundleID: bundleID)
             } else { active = nil }
-            guard CodexViewActivity.shouldShow(state: state, active: active) else { return nil }
+            guard t.shouldShowLive(state: state, extensionActive: active) else { return nil }
+            let match = matches[id]
+            let target = t.isVSCodeAgentHost
+                ? match.flatMap { Navigator.agentHostURL(sessionID: $0.sessionID) }
+                : Self.openURL(session: id, host: host.0)
             return LiveSession(
-                id: id, pid: pid, title: titles[id] ?? t.title, cwd: t.cwd ?? "?",
-                entrypoint: "codex", state: state, since: t.since ?? Proc.startTime(proc),
+                id: id, pid: pid, title: match?.title ?? titles[id] ?? t.title, cwd: t.cwd ?? "?",
+                entrypoint: t.isVSCodeAgentHost ? "vscode_agent_host" : "codex", state: state, since: t.since ?? Proc.startTime(proc),
                 agentNames: names, commandLines: activeCommands.isEmpty ? t.commandLines : activeCommands,
                 host: host.0,
                 hostPID: host.1, tty: Proc.tty(proc),
-                openURL: Self.openURL(session: id, host: host.0)
+                openURL: target
             )
         }.sorted { $0.since > $1.since }
     }
@@ -356,6 +363,7 @@ final class CodexTranscriptTail {
     private var foundMeta = false
     private(set) var parentID: String?
     private(set) var isSubagent = false
+    private(set) var isVSCodeAgentHost = false
     private(set) var agentLabel: String?
     private(set) var cwd: String?
     private(set) var prompt: String?
@@ -367,6 +375,12 @@ final class CodexTranscriptTail {
     private var recordedUsage: [String: (hour: Int, tokens: Double)] = [:]
     private var fallbackHourly: [Int: Double] = [:]
     private var totalTokens = 0.0
+
+    /// Agent Host retains writers without an extension tab to switch to.
+    /// Use the effective state after accounting for background commands and agents.
+    func shouldShowLive(state: LiveSession.State, extensionActive: Bool?) -> Bool {
+        CodexViewActivity.shouldShow(state: state, active: isVSCodeAgentHost ? false : extensionActive)
+    }
 
     var title: String {
         prompt ?? cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? String(id.prefix(8))
@@ -399,7 +413,7 @@ final class CodexTranscriptTail {
     }
 
     private func reset() {
-        offset = 0; ownContext = true; foundMeta = false
+        offset = 0; ownContext = true; foundMeta = false; isVSCodeAgentHost = false
         parentID = nil; isSubagent = false; agentLabel = nil; cwd = nil; prompt = nil
         state = .idle; since = nil; pending = [:]; recordedUsage = [:]
         fallbackHourly = [:]; totalTokens = 0
@@ -415,6 +429,7 @@ final class CodexTranscriptTail {
             ownContext = true
             guard !foundMeta else { return }
             foundMeta = true
+            isVSCodeAgentHost = p["originator"] as? String == "vscode_agent_host"
             cwd = p["cwd"] as? String
             parentID = p["parent_thread_id"] as? String
             agentLabel = p["agent_path"] as? String ?? p["agent_nickname"] as? String

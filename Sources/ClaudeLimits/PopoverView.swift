@@ -323,7 +323,8 @@ private struct LiveSessionsView: View {
     }
 
     private func row(_ s: LiveSession) -> some View {
-        let (icon, color) = Self.icon(s.state, attention: model.needsAttention(s))
+        let attention = model.needsAttention(s)
+        let (icon, color) = Self.icon(s.state, attention: attention)
         return HStack(spacing: 8) {
             Image(systemName: icon).font(.title3).foregroundStyle(color).frame(width: 22)
             Text(s.title).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.tail)
@@ -332,7 +333,7 @@ private struct LiveSessionsView: View {
             Text(s.project).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 .layoutPriority(2)
             Spacer(minLength: 8)
-            Text(Self.stateText(s)).font(.callout).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            Text(Self.stateText(s, attention: attention)).font(.callout).foregroundStyle(.secondary).lineLimit(1).fixedSize()
             Text(Fmt.ago(s.since, now: model.now)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(width: 64, alignment: .trailing)
         }
@@ -376,7 +377,7 @@ private struct LiveSessionsView: View {
         }
     }
 
-    static func stateText(_ s: LiveSession) -> String {
+    static func stateText(_ s: LiveSession, attention: Bool) -> String {
         switch s.state {
         case .working(let tool):
             var text = tool.map { "работает: \($0)" } ?? "работает"
@@ -393,7 +394,7 @@ private struct LiveSessionsView: View {
             default: return "ждёт ответа в диалоге"
             }
         case .question(let plan): return plan ? "план на одобрение" : "задал вопрос"
-        case .idle: return "ждёт ввода"
+        case .idle: return attention ? "новый ответ" : "ход завершён"
         case .stopped: return "остановлена"
         }
     }

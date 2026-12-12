@@ -25,6 +25,12 @@ enum Navigator {
         "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm",
     ]
 
+    /// The Agents window matches its own session resource, not the Codex rollout UUID.
+    static func agentHostURL(sessionID: String) -> URL? {
+        guard UUID(uuidString: sessionID) != nil else { return nil }
+        return URL(string: "vscode://agents/agent-host-session/agent-host-codex/\(sessionID)")
+    }
+
     /// VS Code routes the URI to the existing extension host named by windowId.
     /// Codex's URI handler forwards /local/<id> to its sidebar router.
     static func codexVSCodeURL(sessionID: String, bundleID: String, windowID: Int?) -> URL? {

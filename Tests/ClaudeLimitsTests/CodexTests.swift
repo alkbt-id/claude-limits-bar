@@ -199,6 +199,26 @@ final class CodexTests: XCTestCase {
         XCTAssertEqual(CodexTranscriptTail.literalCommands(in: code), ["/bin/sleep 77", "echo done"])
     }
 
+    func testAgentHostRetainedWriterOnlyShowsActionableOrRunningTurns() throws {
+        let tail = makeTail()
+        try feed(tail, "session_meta", ["id": id, "originator": "vscode_agent_host"])
+        try feed(tail, "event_msg", ["type": "task_complete"])
+        XCTAssertTrue(tail.isVSCodeAgentHost)
+        func visible(_ state: LiveSession.State) -> Bool {
+            tail.shouldShowLive(state: state, extensionActive: nil)
+        }
+        XCTAssertFalse(visible(tail.state))
+        XCTAssertFalse(visible(.stopped))
+        XCTAssertTrue(visible(CodexScanner.liveState(base: tail.state, agents: 1, commands: 0)))
+        XCTAssertTrue(visible(.question(plan: false)))
+        XCTAssertTrue(visible(.permission(detail: nil, sure: true)))
+        try feed(tail, "event_msg", ["type": "task_started"])
+        XCTAssertTrue(visible(tail.state))
+        let ext = makeTail()
+        try feed(ext, "session_meta", ["id": id, "originator": "codex_vscode"])
+        XCTAssertTrue(ext.shouldShowLive(state: .idle, extensionActive: nil))
+    }
+
     func testForeignForkContextDoesNotOverwriteOwnMetadataOrState() throws {
         let tail = makeTail()
         try feed(tail, "session_meta", ["id": id, "cwd": "/own", "source": "cli"])
