@@ -73,6 +73,18 @@ final class LiveSessionScanner: @unchecked Sendable {
 
     static let openURLVar = "CLAUDE_LIMITS_OPEN_URL"
 
+    /// - Parameter args: Optional array of process arguments in argv order, starting with the executable.
+    /// - Returns: The display string, "?" for unknown commands, or nil for Git's filesystem watcher.
+    static func commandLine(for args: [String]?) -> String? {
+        if let args, args.count >= 3, args.suffix(2).elementsEqual(["fsmonitor--daemon", "run"]) {
+            let executable = (args[0] as NSString).lastPathComponent
+            let wrappedGit = args.count >= 7 && executable == "sh" && args[1] == "-c"
+                && args[3] == "sh" && (args[4] as NSString).lastPathComponent == "git"
+            if executable == "git" || wrappedGit { return nil }
+        }
+        return Proc.commandLine(args: args)
+    }
+
     /// The link with `{session}` replaced by the session id; nil for an empty or broken link.
     static func openURL(_ template: String, session: String) -> URL? {
         guard !template.isEmpty else { return nil }
@@ -117,7 +129,9 @@ final class LiveSessionScanner: @unchecked Sendable {
             }
             let procStart = Proc.startTime(proc)
             let agentNames = tail.map { Self.runningAgents(of: $0, since: procStart) } ?? []
-            let commandLines = Proc.children(pid).filter { Proc.isCommand($0) }.map { Proc.commandLine($0) }
+            let commandLines = Proc.children(pid).filter { Proc.isCommand($0) }.compactMap {
+                Self.commandLine(for: Proc.args($0))
+            }
             let agents = agentNames.count, commands = commandLines.count
 
             let status = o["status"] as? String
@@ -638,7 +652,13 @@ enum Proc {
     /// `zsh -c "<snapshot setup> && eval '<command>' < /dev/null && pwd -P >| <file>"`; when the shell exec'd
     /// the command, argv is the command itself.
     static func commandLine(_ pid: Int32) -> String {
-        guard let args = args(pid), !args.isEmpty else { return "?" }
+        commandLine(args: args(pid))
+    }
+
+    /// - Parameter args: Optional array of process arguments in argv order, starting with the executable.
+    /// - Returns: The first nonblank command line with whitespace collapsed, or "?" if unavailable.
+    static func commandLine(args: [String]?) -> String {
+        guard let args, !args.isEmpty else { return "?" }
         let name = args[0].isEmpty ? "" : URL(fileURLWithPath: args[0]).lastPathComponent
         var text = ([name] + args.dropFirst()).joined(separator: " ")
         let shell = name.trimmingCharacters(in: CharacterSet(charactersIn: "-"))

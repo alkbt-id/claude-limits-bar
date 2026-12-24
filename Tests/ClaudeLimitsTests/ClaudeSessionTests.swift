@@ -120,6 +120,34 @@ final class ClaudeSessionTests: XCTestCase {
         XCTAssertEqual(tail.turnStart, UsageAPI.parseDate(promptAt))
     }
 
+    func testBackgroundCommandsExcludeOnlyGitFSMonitorDaemon() {
+        let wrapper = ["/bin/sh", "-c", "\"$@\"", "sh"]
+        let daemon = ["fsmonitor--daemon", "run"]
+        let commands: [[String]?] = [
+            ["git"] + daemon,
+            ["/usr/bin/git", "-c", "core.fsmonitor=true"] + daemon,
+            wrapper + ["git", "-c", "core.fsmonitor=true"] + daemon,
+            wrapper + ["/usr/bin/git", "-c", "core.fsmonitor=true"] + daemon,
+            ["python", "worker.py"],
+            ["worker"] + daemon,
+            ["git", "status"],
+            ["/bin/sh", "-c", "echo git fsmonitor--daemon run"],
+            ["git"] + daemon + ["--verbose"],
+            ["git", "fsmonitor--daemon", "stop"],
+            nil,
+        ]
+
+        XCTAssertEqual(commands.compactMap { LiveSessionScanner.commandLine(for: $0) }, [
+            "python worker.py",
+            "worker fsmonitor--daemon run",
+            "git status",
+            "echo git fsmonitor--daemon run",
+            "git fsmonitor--daemon run --verbose",
+            "git fsmonitor--daemon stop",
+            "?",
+        ])
+    }
+
     private func transcript() throws -> (URL, URL, TranscriptTail) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
