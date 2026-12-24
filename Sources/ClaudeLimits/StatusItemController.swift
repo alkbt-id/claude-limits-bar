@@ -70,8 +70,8 @@ final class StatusItemController: NSObject {
         for agent in model.all {
             let title = agent.agent.sessionTitle
             tip += !agent.isRunning ? "\n\(title): не запущен"
-                : model.isAsleep(agent) ? "\n\(title): спит · сессий: \(agent.live.count)"
-                : "\n\(title): \(agent.live.count) · работают: \(agent.workingCount) · ждут вас: \(agent.attentionCount)"
+                : model.isAsleep(agent) ? "\n\(title): спит · сессий: \(agent.visibleSessions.count)"
+                : "\n\(title): \(agent.visibleSessions.count) · работают: \(agent.workingCount) · ждут вас: \(agent.attentionCount)"
         }
         button.toolTip = tip
     }
@@ -133,12 +133,12 @@ final class StatusItemController: NSObject {
         let timeWidth = ceil(rows.map { $0.2.size().width }.max() ?? 0)
         // Sessions column, only while sessions run: working over waiting for you,
         // or over the rest (idle, already seen) in gray when none waits.
-        let sessions: [(NSAttributedString, CGFloat)] = model.live.isEmpty ? [] : {
+        let sessions: [(NSAttributedString, CGFloat)] = model.visibleSessions.isEmpty ? [] : {
             let n = model.attentionCount
             let w = model.workingCount
             return [(Self.counter("play.fill", w, color: w > 0 ? .systemGreen : .tertiaryLabelColor, font: valueFont), 12),
                     (n > 0 ? Self.counter("bell.fill", n, color: .systemOrange, font: valueFont)
-                           : Self.counter("checkmark", model.live.count - w, color: gray, font: valueFont), 2)]
+                           : Self.counter("checkmark", model.visibleSessions.count - w, color: gray, font: valueFont), 2)]
         }()
         let sessionsWidth = ceil(sessions.map { $0.0.size().width }.max() ?? 0)
         let x0 = sessionsWidth > 0 ? sessionsWidth + 6 : 0

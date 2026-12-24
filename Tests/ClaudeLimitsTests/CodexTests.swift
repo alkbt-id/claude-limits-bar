@@ -319,7 +319,11 @@ final class CodexTests: XCTestCase {
         model.live = [session]
         // An unseen reply waits for you: awake however old it is.
         XCTAssertFalse(model.isAsleep(after: 300))
+        XCTAssertEqual(model.liveSorted.map(\.id), [id])
         model.markAllRead()
+        XCTAssertTrue(model.visibleSessions.isEmpty)
+        XCTAssertTrue(model.liveSorted.isEmpty)
+        XCTAssertEqual(model.live.count, 1)
         XCTAssertFalse(model.isAsleep(after: 1800))
         XCTAssertTrue(model.isAsleep(after: 300))
         session.since = model.now.addingTimeInterval(-3600)
@@ -328,6 +332,33 @@ final class CodexTests: XCTestCase {
         session.state = .working(tool: nil)
         model.live = [session]
         XCTAssertFalse(model.isAsleep(after: 1800))
+    }
+
+    @MainActor
+    func testVisibleSessionsByAgentAndState() {
+        let model = AppModel(agent: .codex, store: SampleStore(samples: []))
+        XCTAssertTrue(model.isAsleep(after: 1800))
+        var session = LiveSession(id: id, pid: 1, title: "Chat", cwd: "/project",
+                                  entrypoint: "codex", state: .idle,
+                                  since: model.now.addingTimeInterval(-600), agentNames: [], commandLines: [],
+                                  host: .other(bundleID: "com.microsoft.VSCode"), hostPID: nil, tty: nil)
+        model.live = [session]
+        model.markAllRead()
+        for state in [LiveSession.State.working(tool: nil), .background, .question(plan: false)] {
+            session.state = state
+            model.live = [session]
+            XCTAssertEqual(model.liveSorted.map(\.id), [id])
+        }
+
+        let claude = AppModel(agent: .claude, store: SampleStore(samples: []))
+        for state in [LiveSession.State.idle, .stopped] {
+            session.state = state
+            model.live = [session]
+            XCTAssertTrue(model.liveSorted.isEmpty)
+            claude.live = [session]
+            claude.markAllRead()
+            XCTAssertEqual(claude.liveSorted.map(\.id), [id])
+        }
     }
 
     @MainActor

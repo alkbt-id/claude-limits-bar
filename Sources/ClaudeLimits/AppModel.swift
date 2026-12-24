@@ -323,6 +323,16 @@ final class AppModel: ObservableObject {
         s.state.wantsUser && s.since > max(readAt[s.id] ?? .distantPast, baseline)
     }
 
+    var visibleSessions: [LiveSession] {
+        guard agent == .codex else { return live }
+        return live.filter { session in
+            switch session.state {
+            case .idle, .stopped: return needsAttention(session)
+            default: return true
+            }
+        }
+    }
+
     /// Attention first (newest first), then working, then the rest.
     var liveSorted: [LiveSession] {
         func rank(_ s: LiveSession) -> Int {
@@ -333,7 +343,7 @@ final class AppModel: ObservableObject {
             case .idle, .stopped: return 3
             }
         }
-        return live.sorted { (rank($0), $1.since) < (rank($1), $0.since) }
+        return visibleSessions.sorted { (rank($0), $1.since) < (rank($1), $0.since) }
     }
 
     var attentionCount: Int { live.filter(needsAttention).count }

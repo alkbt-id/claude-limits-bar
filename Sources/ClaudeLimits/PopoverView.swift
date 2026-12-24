@@ -150,7 +150,7 @@ struct PanelPart: View {
             LimitRows()
         case .sessions:
             Section("Сессии \(model.agent.sessionTitle)") { LiveSessionsView() } trailing: {
-                if !model.live.isEmpty {
+                if !model.visibleSessions.isEmpty {
                     Text("работают \(model.workingCount) · ждут вас \(model.attentionCount)")
                         .font(.callout).foregroundStyle(.secondary)
                 }
