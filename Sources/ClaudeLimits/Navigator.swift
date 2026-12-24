@@ -60,6 +60,8 @@ extension Navigator {
         if let url = s.openURL ?? codexVSCodeURL(for: s) {
             Log.write("open \(url.absoluteString)")
             NSWorkspace.shared.open(url)
+            // An app's own link may lead to a window that isn't the project's.
+            if s.openURL == nil { showWindow(of: s) }
             return
         }
         switch s.host {
@@ -76,6 +78,19 @@ extension Navigator {
     }
 
     // MARK: VS Code
+
+    /// Once the editor is in front, makes sure its window with the session's project is on screen, on any Space.
+    private static func showWindow(of s: LiveSession) {
+        guard let pid = s.hostPID, FocusProbe.trusted else { return }
+        Task { @MainActor in
+            for _ in 0..<30 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { continue }
+                FocusProbe.chooseWindow(pid, project: s.project)
+                return
+            }
+        }
+    }
 
     private static func codexVSCodeURL(for session: LiveSession) -> URL? {
         guard session.entrypoint == "codex" else { return nil }
@@ -109,6 +124,7 @@ extension Navigator {
         guard let url = c.url else { return }
         Log.write("open \(url.absoluteString)")
         NSWorkspace.shared.open(url)
+        showWindow(of: s)
     }
 
     /// VS Code window id hosting the session. The extension starts `claude` from the window's extension

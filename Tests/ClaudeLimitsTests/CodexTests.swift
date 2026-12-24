@@ -88,6 +88,13 @@ final class CodexTests: XCTestCase {
         )?.absoluteString, "cursor://openai.chatgpt/local/\(id)?windowId=2")
     }
 
+    @MainActor
+    func testWindowTitleMatchesItsFolderOnly() {
+        XCTAssertTrue(FocusProbe.titleShows("notes.ipynb — my-project", project: "my-project"))
+        XCTAssertTrue(FocusProbe.titleShows("a.swift — app (Workspace)", project: "app"))
+        XCTAssertFalse(FocusProbe.titleShows("my-project.md — other", project: "my-project"))
+    }
+
     func testHelperAppInsideAnotherAppIsNotTheHost() {
         let app = URL(fileURLWithPath: "/Applications/Cursor.app", isDirectory: true)
         XCTAssertTrue(Navigator.isHelper(app.appendingPathComponent("Contents/Frameworks/Cursor Helper (Plugin).app")))

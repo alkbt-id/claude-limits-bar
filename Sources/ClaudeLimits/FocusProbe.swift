@@ -76,8 +76,35 @@ enum FocusProbe {
         return value as? String
     }
 
+    /// Brings forward the window showing `project` by choosing it in the app's own Window menu. Activating the app
+    /// or focusing the window from inside it can leave the screen on another Space (macOS 27); this switches.
+    /// Does nothing when not exactly one title matches.
+    static func chooseWindow(_ pid: pid_t, project: String) {
+        guard let bar = attribute(AXUIElementCreateApplication(pid), kAXMenuBarAttribute) else { return }
+        // Menu bar → its titles → their menus → the items. AppKit gives window entries this identifier in any language.
+        let matches = children(bar as! AXUIElement).flatMap(children).flatMap(children).filter {
+            attribute($0, kAXIdentifierAttribute) as? String == "makeKeyAndOrderFront:"
+                && titleShows(attribute($0, kAXTitleAttribute) as? String ?? "", project: project)
+        }
+        guard matches.count == 1 else {
+            Log.write("focus: \(matches.count) windows in the menu match \(project), none chosen")
+            return
+        }
+        let result = AXUIElementPerformAction(matches[0], kAXPressAction as CFString)
+        Log.write("focus: chose the window of \(project) in the menu\(result == .success ? "" : ", error \(result.rawValue)")")
+    }
+
+    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+
+    private static func children(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+
     /// VS Code's default title is "<editor> — <folder>" or "<editor> — <workspace> (Workspace)".
-    private static func titleShows(_ title: String, project: String) -> Bool {
+    static func titleShows(_ title: String, project: String) -> Bool {
         title.components(separatedBy: " — ").contains { part in
             let p = part.trimmingCharacters(in: .whitespaces)
             return p == project || p == "\(project) (Workspace)"
