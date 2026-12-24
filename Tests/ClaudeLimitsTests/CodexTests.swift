@@ -82,6 +82,19 @@ final class CodexTests: XCTestCase {
         XCTAssertNil(Navigator.codexVSCodeURL(sessionID: "../new", bundleID: "com.microsoft.VSCode", windowID: 5))
     }
 
+    func testCursorLinkUsesItsOwnScheme() {
+        XCTAssertEqual(Navigator.codexVSCodeURL(
+            sessionID: id, bundleID: "com.todesktop.230313mzl4w4u92", windowID: 2
+        )?.absoluteString, "cursor://openai.chatgpt/local/\(id)?windowId=2")
+    }
+
+    func testHelperAppInsideAnotherAppIsNotTheHost() {
+        let app = URL(fileURLWithPath: "/Applications/Cursor.app", isDirectory: true)
+        XCTAssertTrue(Navigator.isHelper(app.appendingPathComponent("Contents/Frameworks/Cursor Helper (Plugin).app")))
+        XCTAssertFalse(Navigator.isHelper(app))
+        XCTAssertFalse(Navigator.isHelper(nil))
+    }
+
     func testUsageRecordsDeduplicateResponsesAndDoNotDoubleCountCachedOrReasoningTokens() throws {
         let tail = makeTail()
         let usage: [String: Any] = [

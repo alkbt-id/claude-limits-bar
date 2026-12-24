@@ -25,6 +25,13 @@ enum Navigator {
         "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm",
     ]
 
+    /// An app packed inside another app, such as Cursor's "Cursor Helper (Plugin).app", which runs the extensions.
+    /// macOS lists Cursor's helpers as apps of their own (VS Code's it doesn't), but opening one shows
+    /// an "is not open anymore" alert: the app hosting the session is the outer one, further up the process tree.
+    static func isHelper(_ bundleURL: URL?) -> Bool {
+        bundleURL?.deletingLastPathComponent().pathComponents.contains { $0.hasSuffix(".app") } ?? false
+    }
+
     /// The Agents window matches its own session resource, not the Codex rollout UUID.
     static func agentHostURL(sessionID: String) -> URL? {
         guard UUID(uuidString: sessionID) != nil else { return nil }

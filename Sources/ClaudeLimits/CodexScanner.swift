@@ -345,7 +345,7 @@ final class CodexScanner: @unchecked Sendable {
             guard let parent = Proc.info(p)?.kp_eproc.e_ppid, parent > 1 else { break }
             p = parent
             guard let app = NSRunningApplication(processIdentifier: p),
-                  let id = app.bundleIdentifier else { continue }
+                  let id = app.bundleIdentifier, !Navigator.isHelper(app.bundleURL) else { continue }
             if Navigator.vscodeSchemes[id] != nil { return (.vscode(bundleID: id), p) }
             if Navigator.terminalBundleIDs.contains(id) { return (.terminal(bundleID: id), p) }
             return (.other(bundleID: id), p)
