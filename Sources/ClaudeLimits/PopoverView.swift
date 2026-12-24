@@ -8,13 +8,44 @@ struct PopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Агент", selection: $agents.selected) {
-                ForEach(AgentKind.allCases) { agent in
-                    Text(agent.title).tag(agent)
-                }
+            HStack {
+                Text("Агент")
+                AgentSwitch(selected: $agents.selected)
             }
-            .pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.horizontal, 16).padding(.vertical, 8)
             AgentPage().environmentObject(agents.current).environmentObject(agents).id(agents.selected)
+        }
+    }
+}
+
+/// Claude | Codex, each with its icon. A SwiftUI segmented Picker shows a segment's text or its image, never both.
+private struct AgentSwitch: NSViewRepresentable {
+    @Binding var selected: AgentKind
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: AgentKind.allCases.map(\.title), trackingMode: .selectOne,
+                                         target: context.coordinator, action: #selector(Coordinator.changed))
+        for (i, agent) in AgentKind.allCases.enumerated() { control.setImage(AgentIcons.image(for: agent), forSegment: i) }
+        control.segmentDistribution = .fillEqually
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setAccessibilityLabel("Агент")
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.selected = $selected
+        control.selectedSegment = AgentKind.allCases.firstIndex(of: selected) ?? 0
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(selected: $selected) }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var selected: Binding<AgentKind>
+        init(selected: Binding<AgentKind>) { self.selected = selected }
+
+        @objc func changed(_ control: NSSegmentedControl) {
+            selected.wrappedValue = AgentKind.allCases[control.selectedSegment]
         }
     }
 }
