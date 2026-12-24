@@ -61,6 +61,20 @@ enum Plan: String, CaseIterable, Identifiable, Codable {
         }
     }
 
+    /// profile is the JSON response body from /api/oauth/profile.
+    /// Returns nil for missing or unsupported plans so usage can still be displayed.
+    init?(profile: Data) {
+        guard let root = try? JSONSerialization.jsonObject(with: profile) as? [String: Any],
+              let org = root["organization"] as? [String: Any] else { return nil }
+        let tier = org["rate_limit_tier"] as? String
+        switch org["organization_type"] as? String {
+        case "claude_pro": self.init(tier: nil, subscription: "pro")
+        case "claude_max": self.init(tier: tier, subscription: "max")
+        case "claude_team": self.init(tier: tier, subscription: "team")
+        default: return nil
+        }
+    }
+
     /// Plan from the credentials Claude Code stores: `rateLimitTier` like "default_claude_max_20x",
     /// which stayed after the rename to Ultra, `subscriptionType` like "pro", "max" or "team".
     /// A Team Premium seat reports the "max_5x" tier.

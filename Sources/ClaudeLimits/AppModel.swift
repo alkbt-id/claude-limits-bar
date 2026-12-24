@@ -135,7 +135,7 @@ final class AppModel: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            var snap = try await UsageAPI.fetch()
+            var snap = try await UsageAPI.fetch(forceProfile: force)
             if let p = snap.plan, p != detectedPlan { detectedPlan = p }
             snap.plan = plan
             snapshot = snap

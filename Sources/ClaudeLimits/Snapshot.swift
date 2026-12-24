@@ -40,6 +40,8 @@ enum Snapshot {
                 await render(PanelPart(kind: part).padding(16), model: model, appearance: appearance, height: nil,
                              to: dir.appendingPathComponent("part-\(part.rawValue)-\(suffix).png"))
             }
+            await render(PanelPart(kind: .plan).padding(16), model: codex, appearance: appearance, height: nil,
+                         to: dir.appendingPathComponent("codex-plan-\(suffix).png"))
             saveMenuBar(model, appearance: appearance, to: dir.appendingPathComponent("menubar-\(suffix).png"))
         }
         // The calm menu bar: nobody waits, the gray checkmark counts the rest.
@@ -134,7 +136,9 @@ enum Snapshot {
             let l = load(t)
             five = min(100, five + l * 14)
             week = min(100, week + l * 1.6)
-            samples.append(Sample(t: t, five: five, fiveReset: fiveEnd, week: week, weekReset: weekEnd))
+            samples.append(Sample(t: t, five: agent == .codex ? nil : five,
+                                  fiveReset: agent == .codex ? nil : fiveEnd, week: week, weekReset: weekEnd,
+                                  codexPlan: agent == .codex ? "pro" : nil))
             t.addTimeInterval(1800)
         }
 
@@ -185,7 +189,8 @@ enum Snapshot {
         if agent == .codex {
             model.snapshot?.fable = nil
             model.snapshot?.plan = nil
-            model.snapshot?.codexPlan = "plus"
+            model.snapshot?.fiveHour = nil
+            model.snapshot?.codexPlan = "pro"
             model.sessions = model.sessions.map { session in
                 var session = session
                 session.hourly = session.hourly.mapValues { $0 * 100_000 }

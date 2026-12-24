@@ -69,9 +69,9 @@ private struct AgentPage: View {
                     PanelPart(kind: .sessions)
                     Divider()
                     PanelPart(kind: .usage)
-                    PanelPart(kind: .top)
-                    Divider()
                     PanelPart(kind: .plan)
+                    Divider()
+                    PanelPart(kind: .top)
                 }
                 .padding(16)
             }
@@ -449,22 +449,55 @@ private struct CodexPlanView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        let cutoff = model.now.addingTimeInterval(-28 * 86400)
-        let five = model.store.windows.five.filter { $0.last >= cutoff }
-        let week = model.store.windows.week.filter { $0.last >= cutoff }
+        let raw = model.snapshot?.codexPlan
+        let current = CodexPro(plan: raw)
         Section("Тариф Codex") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(model.snapshot?.codexPlan.map { "Текущий тариф: \($0)" } ?? "Тариф пока не определён")
-                    .font(.callout.bold())
-                ForEach([("5 часов", five), ("Неделя", week)], id: \.0) { title, windows in
-                    if let peak = windows.map(\.peak).max() {
-                        Text("\(title): пик \(Fmt.percent(peak)) · упор в лимит \(windows.filter { $0.peak >= 100 }.count) из \(windows.count) окон")
-                            .font(.caption).foregroundStyle(.secondary)
+            if let current {
+                let report = CodexProReport(samples: model.store.samples, now: model.now)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let best = report.cheapest {
+                        Text("По оценке за 28 дней хватило бы \(best.title)")
+                            .font(.callout.bold())
+                    } else if report.capped {
+                        Text("За 28 дней лимит исчерпан хотя бы раз. Показана нижняя граница расхода.")
+                    } else {
+                        Text("За последние 28 дней расход на Pro пока не зафиксирован.")
                     }
+                    PlanTrack(items: CodexPro.allCases.map {
+                        .init(label: $0.title, current: $0 == current)
+                    }, position: report.position, hint: "Точка показывает пиковый расход на самом дешёвом подходящем тарифе Pro за 28 дней.")
+                    HStack(spacing: 3) {
+                        ForEach(CodexPro.allCases) { plan in
+                            if let peak = report.peak(on: plan) {
+                                let prefix = report.capped ? "≥ " : report.peakSource == plan ? "" : "≈ "
+                                Text("Пик за неделю \(prefix)\(Fmt.percent(peak))")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(Palette.color(peak / 100))
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                    .help("Знак ≈ отмечает оценку по общему недельному лимиту ChatGPT и Codex. Для Pro 100, 200 и 500 использовано соотношение 1 ∶ 2 ∶ 5.")
                 }
-                Text("История за 28 дней. Codex не сообщает коэффициенты лимитов других тарифов, поэтому пересчёт между тарифами недоступен.")
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                let recent = model.store.since(model.now.addingTimeInterval(-28 * 86400))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(raw.map { "Текущий тариф — \($0)" } ?? "Тариф пока не определён")
+                        .font(.callout.bold())
+                    if let peak = recent.compactMap(\.five).max() {
+                        Text("Пик за 5 часов — \(Fmt.percent(peak))")
+                    }
+                    if let peak = recent.compactMap(\.week).max() {
+                        Text("Пик за неделю — \(Fmt.percent(peak))")
+                    }
+                    Text("История за 28 дней. Сравнение доступно для тарифов Pro.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        } trailing: {
+            if let current {
+                Text("\(current.title) · $\(current.price) в месяц")
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -489,16 +522,27 @@ private struct PlanFitView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             if model.plan == nil {
                 Text("Тариф не определился по токену Claude Code — выберите его, чтобы сравнить.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if let r = model.planReport {
-                Text(verdict(r)).font(.callout.bold()).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Text(verdict(r)).font(.callout.bold()).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Text("Период: \(Fmt.day.string(from: r.from)) – \(Fmt.day.string(from: model.now))")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize()
+                }
                 track(r)
-                VStack(spacing: 2) { ForEach(r.fits) { row($0, r) } }
-                Text(caption(r)).font(.caption2).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 3) {
+                    ForEach(r.fits) { column($0, r) }
+                }
+                let warnings = warningsText(r)
+                if !warnings.isEmpty {
+                    Text(warnings).font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 Text("Статистика копится: нужен хотя бы один замер с расходом лимита.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -514,67 +558,33 @@ private struct PlanFitView: View {
     }
 
     private func track(_ r: PlanReport) -> some View {
-        let pos = position(r)
-        // Color by how full the marker's own plan would be; past the last plan it is red.
-        let seg = pos * Double(r.fits.count)
-        let color = Palette.color(pos >= 1 ? 1 : seg - seg.rounded(.down))
-        return VStack(spacing: 4) {
-            GeometryReader { g in
-                let w = g.size.width
-                ZStack(alignment: .leading) {
-                    HStack(spacing: 3) {
-                        ForEach(r.current.lineup) { p in
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(LinearGradient(colors: [0, 0.5, 1].map { Palette.color($0).opacity(0.3) },
-                                                     startPoint: .leading, endPoint: .trailing))
-                                .overlay(RoundedRectangle(cornerRadius: 4)
-                                    .stroke(p == r.current ? Color.primary.opacity(0.6) : .clear, lineWidth: 1.5))
-                        }
-                    }
-                    .frame(height: 10)
-                    Circle().fill(color)
-                        .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
-                        .frame(width: 16, height: 16)
-                        .offset(x: min(max(pos * w - 8, 0), w - 16))
-                }
-            }
-            .frame(height: 16)
-            HStack(spacing: 3) {
-                ForEach(r.current.lineup) { p in
-                    Text("\(p.title) · $\(p.price)")
-                        .font(.caption2.weight(p == r.current ? .bold : .regular))
-                        .foregroundStyle(p == r.current ? .primary : .secondary)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-        }
+        PlanTrack(items: r.current.lineup.map {
+            .init(label: "\($0.title) · $\($0.price)", current: $0 == r.current)
+        }, position: position(r), hint: "Точка показывает пиковый расход на самом дешёвом подходящем тарифе за 28 дней. Если ни один тариф не подходит, точка стоит справа.")
     }
 
-    private func row(_ f: PlanReport.Fit, _ r: PlanReport) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: f.fits ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .foregroundStyle(f.fits ? Palette.color(0) : Palette.color(1))
-            Text(f.plan.title + (f.plan == r.current ? " · сейчас" : ""))
-                .font(.caption.weight(f.plan == r.current ? .bold : .regular))
-            Spacer()
-            Group {
-                if !f.plan.hasSessionLimit {
-                    Text("5ч: нет лимита").foregroundStyle(Palette.color(0))
-                } else if r.fiveWindows == 0 {
-                    Text("5ч: нет данных").foregroundStyle(.secondary)
-                } else if f.fiveOver > 0 {
-                    Text("5ч: упор в \(f.fiveOver) из \(r.fiveWindows)").foregroundStyle(Palette.color(1))
-                } else {
-                    Text("5ч: пик \(pct(f.fiveWorst))").foregroundStyle(Palette.color(f.fiveWorst / 100))
-                }
-                Text("неделя: \(pct(f.week))").foregroundStyle(Palette.color(f.week / 100))
-                    .frame(width: 118, alignment: .trailing)
+    private func column(_ f: PlanReport.Fit, _ r: PlanReport) -> some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 4) {
+                Image(systemName: f.fits ? "checkmark.circle.fill" : "xmark.circle.fill")
+                    .foregroundStyle(f.fits ? Palette.color(0) : Palette.color(1))
+                Text("Неделя \(pct(f.week))").foregroundStyle(Palette.color(f.week / 100))
                     .help(r.current.isTeam
                           ? "Недельные лимиты мест Team не публикуются: взято то же соотношение, что для 5 часов, Premium = 5× Standard"
                           : "")
             }
-            .font(.caption.monospacedDigit())
+            if !f.plan.hasSessionLimit {
+                Text("5 ч · нет лимита").foregroundStyle(Palette.color(0))
+            } else if r.fiveWindows == 0 {
+                Text("5 ч · нет данных").foregroundStyle(.secondary)
+            } else if f.fiveOver > 0 {
+                Text("5 ч · лимит \(f.fiveOver) из \(r.fiveWindows)").foregroundStyle(Palette.color(1))
+            } else {
+                Text("5 ч · пик \(pct(f.fiveWorst))").foregroundStyle(Palette.color(f.fiveWorst / 100))
+            }
         }
+        .font(.caption.monospacedDigit())
+        .frame(maxWidth: .infinity)
     }
 
     private func verdict(_ r: PlanReport) -> String {
@@ -586,14 +596,13 @@ private struct PlanFitView: View {
         return best == r.current ? "Текущий тариф — самый дешёвый из подходящих" : "По замерам нужен \(best.title)"
     }
 
-    private func caption(_ r: PlanReport) -> String {
-        var text = "Период: \(Fmt.day.string(from: r.from)) – \(Fmt.day.string(from: model.now))"
-        if r.capped { text += " · Лимит доходил до 100% — реальная потребность выше" }
-        // Without the limit the API reports no 5-hour usage, so no new windows reach the comparison.
+    private func warningsText(_ r: PlanReport) -> String {
+        var warnings: [String] = []
+        if r.capped { warnings.append("Лимит доходил до 100% — реальная потребность выше") }
         if model.noFiveHourLimit {
-            text += " · Без 5-часового лимита окна не замеряются: сравнение \(r.fiveWindows > 0 ? "по старым замерам" : "только по неделе")"
+            warnings.append("Без 5-часового лимита окна не замеряются: сравнение \(r.fiveWindows > 0 ? "по старым замерам" : "только по неделе")")
         }
-        return text
+        return warnings.joined(separator: " · ")
     }
 
     private func pct(_ v: Double) -> String { v >= 10 ? "\(Int(v.rounded()))%" : String(format: "%.1f%%", v) }

@@ -78,7 +78,7 @@ struct UsageSnapshot: Codable, Equatable {
     var fable: LimitWindow?
     /// Share of the weekly usage that came from Claude Code (0...1), if the API reports it.
     var claudeCodeShare: Double?
-    /// Plan from the Claude Code credentials, if they name it.
+    /// Claude profile plan, falling back to the login metadata.
     var plan: Plan?
     /// Codex plan and availability are reported by its own account endpoint.
     var codexPlan: String? = nil
@@ -191,7 +191,7 @@ enum UsageAPI {
 
     /// Tries each route (see `Route.candidates()`) and on it each login, until the endpoint answers.
     /// A network error or a 403 for the network moves on to the next route; 401/403 for a token, to the next login.
-    static func fetch() async throws -> UsageSnapshot {
+    static func fetch(forceProfile: Bool = false) async throws -> UsageSnapshot {
         let all = allCredentials()
         guard !all.isEmpty else {
             Log.write("no credentials in keychain or ~/.claude/.credentials.json")
@@ -204,7 +204,12 @@ enum UsageAPI {
             var rejected = 0
             for creds in all {
                 do {
-                    let snap = try await fetch(with: creds, via: route)
+                    var snap = try await fetch(with: creds, via: route)
+                    if creds.scopes.contains("user:profile") {
+                        snap.plan = await profile.resolve(token: creds.token, force: forceProfile) {
+                            await fetchProfile(with: creds, via: route)
+                        } ?? creds.plan
+                    }
                     if creds.service != lastService || route != lastRoute {
                         Log.write("using \(creds.summary) via \(route)")
                         lastService = creds.service
@@ -230,6 +235,24 @@ enum UsageAPI {
             if rejected == all.count { break }
         }
         throw failure ?? UsageError.badResponse
+    }
+
+    private static let profile = PlanCache()
+
+    /// Only query the profile for the login and route that supplied the usage numbers.
+    private static func fetchProfile(with creds: Credentials, via route: Route) async -> Plan? {
+        let url = URL(string: "https://api.anthropic.com/api/oauth/profile")!
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        request.setValue("Bearer \(creds.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        guard let (data, response) = try? await route.session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let plan = Plan(profile: data) else {
+            Log.write("Claude profile: plan unavailable")
+            return nil
+        }
+        Log.write("Claude profile: \(plan.title)")
+        return plan
     }
 
     static func describe(_ e: Error) -> String {
@@ -316,5 +339,24 @@ enum UsageAPI {
               let tz = s[dot...].firstIndex(where: { $0 == "+" || $0 == "-" || $0 == "Z" }) else { return nil }
         let frac = s[s.index(after: dot)..<tz].prefix(3)
         return isoFrac.date(from: String(s[..<dot]) + "." + frac + String(s[tz...]))
+    }
+}
+
+/// Keep a confirmed plan across transient failures, only for the same login.
+actor PlanCache {
+    private var login: Int?
+    private var plan: Plan?
+    private var retryAt = Date.distantPast
+
+    /// token identifies the successful login in memory. force bypasses the poll interval.
+    /// load returns the current profile plan or nil on failure. Returns the last known plan for this token.
+    func resolve(token: String, force: Bool, load: () async -> Plan?) async -> Plan? {
+        let key = token.hashValue
+        if key == login, !force, Date() < retryAt { return plan }
+        let fresh = await load()
+        plan = fresh ?? (key == login ? plan : nil)
+        login = key
+        retryAt = Date().addingTimeInterval(fresh == nil ? 300 : 1800)
+        return plan
     }
 }
